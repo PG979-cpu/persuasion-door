@@ -1036,6 +1036,9 @@ header[data-testid="stHeader"] { background: transparent; }
 .sb-state { margin-left:auto; font-size:13px; font-weight:800; color:#24345c; white-space:nowrap; }
 .sb-progress { background:#e3e6ee; border-radius:6px; height:10px; overflow:hidden; margin:6px 0 4px; }
 .sb-progress > div { background:#f2b84b; height:100%; }
+.st-key-fillbtn button { width:28px !important; height:28px !important; min-height:28px !important; padding:0 !important;
+                         border-radius:50% !important; border:1px solid #d9dde8 !important; background:#f5f6fa !important; }
+.st-key-fillbtn button p { font-size:14px !important; color:#c5cad8 !important; line-height:1 !important; }
 .sample-banner { margin:0 0 14px; padding:12px 16px; border-radius:14px; background:#fde7c2; color:#24345c; font-size:15px; line-height:1.6; }
 .sb-presenter { margin:18px 0 8px; padding:10px 12px; border-radius:12px; background:#fde7c2; color:#24345c; font-size:13px; line-height:1.5; }
 .sb-log-title { font-weight:800; color:#24345c; margin:16px 0 6px; display:flex; justify-content:space-between; }
@@ -1221,6 +1224,7 @@ def init_state():
     ss.setdefault("autoplay", False)   # 발표자 자동 시연 중인지
     ss.setdefault("demo_used", [])     # 자동 시연에서 이미 보낸 답변 번호
     ss.setdefault("demo_msg", None)
+    ss.setdefault("demo_fill_idx", None)  # 동그라미 버튼으로 입력칸에 채운 답변 번호
     if "game" not in ss:
         ss.game = new_game(ss.current)
 
@@ -1238,6 +1242,8 @@ def go_stage(sid, started=False):
     st.session_state.error = None
     st.session_state.pending = None
     st.session_state.autoplay = False
+    st.session_state.demo_used = []
+    st.session_state.demo_fill_idx = None
 
 
 def start_talk():
@@ -1276,7 +1282,9 @@ def show_record_dialog(index):
 
 
 # ═════════════════════════════════════════════
-# 9-1. 면접 시연 — 사이드바의 시연 버튼으로 면접을 자동 진행하거나 결과본을 바로 볼 수 있어요
+# 9-1. 면접 시연
+#  - 면접 화면 입력칸 아래 작은 동그라미 버튼: 누르면 질문에 맞는 답변이 입력칸에 채워져요 (보내기는 직접)
+#  - 주소 끝에 ?demo=1 을 붙이면: 자동 시연, 시연 결과본 보기 버튼이 사이드바에 보여요
 #      면접 스테이지를 실제 AI로 자동 진행하고, 끝난 결과는 저장해 두었다가 바로 다시 보여줘요.
 # ═════════════════════════════════════════════
 DEMO_STAGE = "stage4"
@@ -1527,6 +1535,19 @@ def start_demo():
     ss.demo_msg = None
 
 
+def fill_demo_answer():
+    """동그라미 버튼: 면접관의 지금 질문에 맞는 답변을 입력칸에 채워요. 보내기는 직접 눌러요."""
+    ss = st.session_state
+    g = ss.game
+    if g["stage_id"] != DEMO_STAGE or g["done"]:
+        return
+    i = pick_demo_answer(g["history"][-1]["text"], ss.demo_used)
+    if i is None:
+        return
+    ss.demo_fill_idx = i
+    ss.msg_input = demo_answer_text(i)
+
+
 def stop_demo():
     st.session_state.autoplay = False
 
@@ -1668,15 +1689,20 @@ def draw_play(game):
             with st.form("send", clear_on_submit=True, border=False):
                 c1, c2 = st.columns([5, 1.1], vertical_alignment="center")
                 msg = c1.text_input("메시지", placeholder=stage["placeholder"], label_visibility="collapsed",
-                                    disabled=bool(pending))
+                                    disabled=bool(pending), key="msg_input")
                 sent = c2.form_submit_button("⏳ 대기 중" if pending else "➤ 보내기", width="stretch",
                                              disabled=bool(pending))
-            _, rc = st.columns([4, 1.1])
+            dc, _, rc = st.columns([0.35, 3.65, 1.1], vertical_alignment="center")
+            if game["stage_id"] == DEMO_STAGE and not pending:
+                dc.button("•", key="fillbtn", on_click=fill_demo_answer)  # 시연용: 누르면 답변이 입력칸에 채워져요
             if rc.button("📋 상황 다시 보기", key="recall", width="stretch"):
                 show_brief_dialog(game["stage_id"])
 
     # ① 보내기를 누르면: 내 말풍선과 '생각하는 중…'을 먼저 화면에 띄우고
     if sent and msg and msg.strip() and not pending:
+        if st.session_state.demo_fill_idx is not None:  # 채워 준 답변을 보냈으면 다음에는 다른 답변을 골라요
+            st.session_state.demo_used.append(st.session_state.demo_fill_idx)
+            st.session_state.demo_fill_idx = None
         st.session_state.pending = msg.strip()
         st.session_state.error = None
         st.rerun()
@@ -1757,7 +1783,8 @@ MODEL = MODELS[0]
 
 init_state()
 draw_sidebar()
-draw_presenter_panel()
+if is_presenter():  # 주소 끝에 ?demo=1 을 붙이면 자동 시연·결과본 버튼이 보여요 (발표 예비용)
+    draw_presenter_panel()
 game = st.session_state.game
 draw_topbar(game)
 if game["done"]:
