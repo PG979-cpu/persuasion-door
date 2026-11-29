@@ -341,9 +341,16 @@ def get_api_key():
     return keys[0] if keys else None
 
 
+REQUEST_TIMEOUT_MS = 40_000  # AI 요청 하나가 40초 넘게 멈춰 있으면 끊고 다른 모델로 넘어가요
+
+
 @st.cache_resource
 def get_clients():
-    return [genai.Client(api_key=k) for k in get_api_keys()]
+    try:
+        opts = types.HttpOptions(timeout=REQUEST_TIMEOUT_MS)
+        return [genai.Client(api_key=k, http_options=opts) for k in get_api_keys()]
+    except Exception:  # 라이브러리가 이 설정을 모르면 기본값으로
+        return [genai.Client(api_key=k) for k in get_api_keys()]
 
 
 def get_client():
@@ -1029,6 +1036,7 @@ header[data-testid="stHeader"] { background: transparent; }
 .sb-state { margin-left:auto; font-size:13px; font-weight:800; color:#24345c; white-space:nowrap; }
 .sb-progress { background:#e3e6ee; border-radius:6px; height:10px; overflow:hidden; margin:6px 0 4px; }
 .sb-progress > div { background:#f2b84b; height:100%; }
+.sample-banner { margin:0 0 14px; padding:12px 16px; border-radius:14px; background:#fde7c2; color:#24345c; font-size:15px; line-height:1.6; }
 .sb-presenter { margin:18px 0 8px; padding:10px 12px; border-radius:12px; background:#fde7c2; color:#24345c; font-size:13px; line-height:1.5; }
 .sb-log-title { font-weight:800; color:#24345c; margin:16px 0 6px; display:flex; justify-content:space-between; }
 .sb-log-title span { font-size:13px; color:#7a8199; font-weight:700; }
@@ -1268,7 +1276,7 @@ def show_record_dialog(index):
 
 
 # ═════════════════════════════════════════════
-# 9-1. 발표자 전용 시연 — 주소 끝에 ?demo=1 을 붙여 접속해야 버튼이 보여요
+# 9-1. 면접 시연 — 사이드바의 시연 버튼으로 면접을 자동 진행하거나 결과본을 바로 볼 수 있어요
 #      면접 스테이지를 실제 AI로 자동 진행하고, 끝난 결과는 저장해 두었다가 바로 다시 보여줘요.
 # ═════════════════════════════════════════════
 DEMO_STAGE = "stage4"
@@ -1286,7 +1294,7 @@ DEMO_ANSWERS = [
     (("실수", "실패", "어려웠", "위기", "곤란"),
      "동아리 해커톤 행사 담당이었는데 장소 예약을 깜빡해서 행사 1주일 전에야 알았습니다. 그날 바로 대안 장소 두 곳의 수용 인원과 "
      "이용 시간을 비교해 회장 선배에게 보고했고, 일정을 조정해 예정대로 행사를 치렀습니다. 그 뒤로는 예약하면 확인 문자까지 받아 두는 체크리스트를 만들었습니다."),
-    (("갈등", "충돌", "부딪", "의견이", "의견 차이", "협업"),
+    (("갈등", "충돌", "대립", "부딪", "의견이", "의견 차이", "협업"),
      "교내 공모전에서 팀원이 AR 캠퍼스 투어를 고집해 의견이 부딪혔습니다. 먼저 회의 때 의견을 충분히 듣지 못한 걸 사과하고, "
      "설문에서 72%가 빈 강의실 찾기를 어려워했다는 데이터를 같이 봤습니다. 그래서 빈 강의실 찾기를 메인으로 하고 팀원의 "
      "AR 길안내를 차별점으로 넣는 절충안을 냈고, 마감 안에 완성했습니다."),
@@ -1306,8 +1314,165 @@ DEMO_FOLLOWUPS = [
     "대안을 찾아 끝까지 마무리한 경험이 있습니다. 모르는 부분은 빠르게 묻고 배우면서 6주 안에 제 몫을 해내겠습니다.",
 ]
 
-# 서버를 다시 켜도 바로 보여줄 수 있게, 실제로 진행한 시연 결과를 여기에 넣어 둬요. (비어 있으면 None)
-SAMPLE_DEMO = None
+# 시연 결과본: 실제 앱에서 '면접 자동 시연'을 끝까지 진행해 Gemini가 만든 결과를 그대로 저장한 것이에요.
+# (2026-11-30 실행, 🟢 합격 100점) 서버를 다시 켜도 항상 같은 결과본을 보여줄 수 있어요.
+SAMPLE_DEMO = json.loads(r'''
+{
+ "stage_id": "stage4",
+ "started": true,
+ "history": [
+  {
+   "role": "character",
+   "text": "자기소개는 서류로 봤으니까, 우리 회사에 왜 지원했는지부터 들어볼게요.",
+   "time": "04:36",
+   "mood": "단호함"
+  },
+  {
+   "role": "user",
+   "text": "모아는 대학생이 일정을 맞추고 모임을 잡는 문제를 다루는데, 저도 팀 프로젝트 회의 시간을 정하느라 단톡방에서 며칠씩 투표를 했던 경험이 있어서 그 불편이 크게 와닿았습니다. 따릉이 데이터를 분석해 대여소 재배치를 제안했던 것처럼, 사용자 데이터를 보고 문제를 찾아 개선안을 기획하는 일을 이 서비스에서 해 보고 싶어 지원했습니다.",
+   "time": "04:39"
+  },
+  {
+   "role": "character",
+   "text": "본인의 경험과 연결 지어 설명하신 점은 인상적이네요. 그렇다면 당시 데이터 분석 프로젝트를 진행하시면서 본인이 가장 크게 겪었던 한계나 실수는 무엇이었나요?",
+   "time": "04:39",
+   "mood": "고민"
+  },
+  {
+   "role": "user",
+   "text": "동아리 해커톤 행사 담당이었는데 장소 예약을 깜빡해서 행사 1주일 전에야 알았습니다. 그날 바로 대안 장소 두 곳의 수용 인원과 이용 시간을 비교해 회장 선배에게 보고했고, 일정을 조정해 예정대로 행사를 치렀습니다. 그 뒤로는 예약하면 확인 문자까지 받아 두는 체크리스트를 만들었습니다.",
+   "time": "04:40"
+  },
+  {
+   "role": "character",
+   "text": "질문드린 건 데이터 분석 프로젝트에서의 한계였는데, 동아리 실수 수습 경험을 말씀해주셨네요. 그렇다면 당시 데이터 분석 결과를 다룰 때 발생했던 한계나, 팀원들과의 의견 대립은 없었는지 말씀해 주시겠습니까?",
+   "time": "04:40",
+   "mood": "단호함"
+  },
+  {
+   "role": "user",
+   "text": "맞는 지적이라고 생각합니다. 그래서 말보다 근거로 보여드리려고 합니다. 따릉이 프로젝트에서도 제 의견을 주장하기 전에 출퇴근 시간대 이용 데이터를 먼저 정리해서 팀을 설득했고, 그 결과 발표 1위를 했습니다. 입사하면 제안할 때마다 근거 데이터를 함께 가져오겠습니다.",
+   "time": "04:40"
+  },
+  {
+   "role": "character",
+   "text": "결과가 좋았던 건 알겠지만, 제가 물어본 건 분석 과정에서 발생했던 데이터의 한계나 팀원과의 '의견 대립'을 어떻게 풀었는지입니다. 실제 갈등 상황에서 본인은 어떻게 상대방을 설득하셨나요?",
+   "time": "04:40",
+   "mood": "단호함"
+  },
+  {
+   "role": "user",
+   "text": "교내 공모전에서 팀원이 AR 캠퍼스 투어를 고집해 의견이 부딪혔습니다. 먼저 회의 때 의견을 충분히 듣지 못한 걸 사과하고, 설문에서 72%가 빈 강의실 찾기를 어려워했다는 데이터를 같이 봤습니다. 그래서 빈 강의실 찾기를 메인으로 하고 팀원의 AR 길안내를 차별점으로 넣는 절충안을 냈고, 마감 안에 완성했습니다.",
+   "time": "04:40"
+  },
+  {
+   "role": "character",
+   "text": "팀원의 주장을 무조건 배척하기보다 데이터를 기반으로 절충안을 찾아내신 점은 긍정적으로 보이네요. 그렇다면 마지막으로 질문드리겠습니다. 지원자께서 6주간의 인턴십을 마치고 나갈 때, 모아 서비스를 통해 어떤 성과나 변화를 만들어내고 싶으신가요?",
+   "time": "04:40",
+   "mood": "수긍"
+  },
+  {
+   "role": "user",
+   "text": "6주 동안 모임 일정 투표에서 사용자가 어느 단계에서 이탈하는지 먼저 살펴보고 싶습니다. 대학생 사용자 몇 명과 직접 이야기해 보고, 투표를 만드는 과정을 한 단계 줄이는 개선안을 기획해 팀에 제안하는 것이 목표입니다.",
+   "time": "04:42"
+  },
+  {
+   "role": "character",
+   "text": "6주라는 짧은 기간 동안 구체적인 이탈 구간 분석과 사용자 인터뷰까지 고려한 접근 방식이 매우 현실적이고 기획자답네요. 오늘 면접은 여기까지 진행하겠습니다, 수고 많으셨습니다.",
+   "time": "04:42",
+   "mood": "수긍"
+  }
+ ],
+ "records": [
+  {
+   "user": "모아는 대학생이 일정을 맞추고 모임을 잡는 문제를 다루는데, 저도 팀 프로젝트 회의 시간을 정하느라 단톡방에서 며칠씩 투표를 했던 경험이 있어서 그 불편이 크게 와닿았습니다. 따릉이 데이터를 분석해 대여소 재배치를 제안했던 것처럼, 사용자 데이터를 보고 문제를 찾아 개선안을 기획하는 일을 이 서비스에서 해 보고 싶어 지원했습니다.",
+   "scores": {
+    "경험 근거": 5,
+    "침착함": 5,
+    "솔직함": 4,
+    "직무 이해": 5
+   },
+   "turn_score": 24,
+   "comment": "사용자 경험과 직무 관련 프로젝트를 잘 연계하여 설득력 있게 답변함.",
+   "tone": "자신감",
+   "strategy": "논리 호소",
+   "mood": "고민"
+  },
+  {
+   "user": "동아리 해커톤 행사 담당이었는데 장소 예약을 깜빡해서 행사 1주일 전에야 알았습니다. 그날 바로 대안 장소 두 곳의 수용 인원과 이용 시간을 비교해 회장 선배에게 보고했고, 일정을 조정해 예정대로 행사를 치렀습니다. 그 뒤로는 예약하면 확인 문자까지 받아 두는 체크리스트를 만들었습니다.",
+   "scores": {
+    "경험 근거": 5,
+    "침착함": 5,
+    "솔직함": 5,
+    "직무 이해": 3
+   },
+   "turn_score": 22,
+   "comment": "실수를 솔직히 인정하고 구체적인 대처 및 개선책까지 명확히 제시함.",
+   "tone": "자신감",
+   "strategy": "신뢰·예의",
+   "mood": "단호함"
+  },
+  {
+   "user": "맞는 지적이라고 생각합니다. 그래서 말보다 근거로 보여드리려고 합니다. 따릉이 프로젝트에서도 제 의견을 주장하기 전에 출퇴근 시간대 이용 데이터를 먼저 정리해서 팀을 설득했고, 그 결과 발표 1위를 했습니다. 입사하면 제안할 때마다 근거 데이터를 함께 가져오겠습니다.",
+   "scores": {
+    "경험 근거": 4,
+    "침착함": 5,
+    "솔직함": 3,
+    "직무 이해": 4
+   },
+   "turn_score": 20,
+   "comment": "지적을 차분히 수용하고 데이터 기반 설득 경험으로 잘 이끌어냈습니다.",
+   "tone": "자신감",
+   "strategy": "논리 호소",
+   "mood": "단호함"
+  },
+  {
+   "user": "교내 공모전에서 팀원이 AR 캠퍼스 투어를 고집해 의견이 부딪혔습니다. 먼저 회의 때 의견을 충분히 듣지 못한 걸 사과하고, 설문에서 72%가 빈 강의실 찾기를 어려워했다는 데이터를 같이 봤습니다. 그래서 빈 강의실 찾기를 메인으로 하고 팀원의 AR 길안내를 차별점으로 넣는 절충안을 냈고, 마감 안에 완성했습니다.",
+   "scores": {
+    "경험 근거": 5,
+    "침착함": 5,
+    "솔직함": 5,
+    "직무 이해": 4
+   },
+   "turn_score": 24,
+   "comment": "질문 의도에 맞춰 실제 갈등 및 절충 과정을 솔직하고 구체적인 데이터로 설득력 있게 답했습니다.",
+   "tone": "자신감",
+   "strategy": "논리 호소",
+   "mood": "수긍"
+  },
+  {
+   "user": "6주 동안 모임 일정 투표에서 사용자가 어느 단계에서 이탈하는지 먼저 살펴보고 싶습니다. 대학생 사용자 몇 명과 직접 이야기해 보고, 투표를 만드는 과정을 한 단계 줄이는 개선안을 기획해 팀에 제안하는 것이 목표입니다.",
+   "scores": {
+    "경험 근거": 4,
+    "침착함": 5,
+    "솔직함": 5,
+    "직무 이해": 5
+   },
+   "turn_score": 24,
+   "comment": "서비스의 핵심 문제를 정확히 짚고 현실적인 목표를 제시했습니다.",
+   "tone": "자신감",
+   "strategy": "논리 호소",
+   "mood": "수긍"
+  }
+ ],
+ "score": 100,
+ "turn": 5,
+ "mood": "수긍",
+ "thought": "단기간 목표가 구체적이고 현실적이라 맘에 든다.",
+ "done": true,
+ "result": "success",
+ "report": {
+  "key_line": "6주 동안 모임 일정 투표에서 사용자가 어느 단계에서 이탈하는지 먼저 살펴보고 싶습니다. 대학생 사용자 몇 명과 직접 이야기해 보고, 투표를 만드는 과정을 한 단계 줄이는 개선안을 기획해 팀에 제안하는 것이 목표입니다.",
+  "key_reason": "인턴 기간(6주)에 맞춘 현실적이고 구체적인 기획 프로세스와 목표를 명확히 제시하여 기획자로서의 역량을 확실히 증명했습니다.",
+  "good_point": "질문의 취지를 파악한 후 실제 경험 데이터와 절충안 제시 능력을 잘 어필하였고, 마지막 질문에서 인턴으로서의 구체적이고 실천 가능한 목표를 제시하여 면접관에게 큰 신뢰를 주었습니다.",
+  "improve_point": "초반에 면접관이 질문한 의도(데이터 프로젝트에서의 한계)와 다소 벗어난 답변을 하여 질문 재확인이 들어왔던 점이 아쉽습니다. 면접관의 핵심 질문 포인트를 먼저 정확히 파악하고 답변하는 연습을 하면 더욱 좋겠습니다.",
+  "one_line": "초반 질문 이탈의 아쉬움을 구체적인 데이터 기반 갈등 해결 사례와 현실적인 6주 목표 제시로 훌륭히 만회한 면접이었습니다.",
+  "style_summary": "자신감 있고 데이터와 근거를 중심으로 논리적으로 설득하려는 경향이 강하며, 솔직하게 실수를 인정하고 대안을 제시하는 태도가 돋보입니다.",
+  "before": "동아리 해커톤 행사 담당이었는데 장소 예약을 깜빡해서 행사 1주일 전에야 알았습니다. 그날 바로 대안 장소 두 곳의 수용 인원과 이용 시간을 비교해 회장 선배에게 보고했고, 일정을 조정해 예정대로 행사를 치렀습니다. 그 뒤로는 예약하면 확인 문자까지 받아 두는 체크리스트를 만들었습니다.",
+  "after": "따릉이 프로젝트 진행 당시, 출퇴근 시간대 데이터 분석에 치중하다 보니 주말 이용 패턴의 한계를 간과한 점이 아쉬웠습니다. 또 팀 내에서 분석 방향을 두고 의견 대립이 있었을 때 추가 데이터로 팀원들을 설득했던 경험이 있습니다."
+ }
+}
+''')
 
 
 def is_presenter():
@@ -1368,13 +1533,14 @@ def stop_demo():
 
 def show_saved_demo():
     ss = st.session_state
-    saved = demo_store()["last"] or SAMPLE_DEMO
+    saved = SAMPLE_DEMO or demo_store()["last"]
     ss.autoplay = False
     if not saved:
         ss.demo_msg = "아직 저장된 시연 결과가 없어요. 먼저 '면접 자동 시연'을 한 번 끝까지 진행해 주세요."
         return
     ss.current = DEMO_STAGE
     ss.game = copy.deepcopy(saved)
+    ss.game["sample"] = True  # 결과 화면에 '시연 결과본' 안내와 대화 내용을 펼쳐서 보여줘요
     ss.pending = None
     ss.error = None
     ss.demo_msg = None
@@ -1387,16 +1553,16 @@ def save_demo_result(game):
 
 def draw_presenter_panel():
     with st.sidebar:
-        st.markdown('<div class="sb-presenter">🎬 <b>발표자 전용</b><br>면접 스테이지로 시연해요.</div>', unsafe_allow_html=True)
+        st.markdown('<div class="sb-presenter">🎬 <b>면접 시연</b><br>인턴 면접을 자동으로 진행하거나, 결과본을 바로 볼 수 있어요.</div>', unsafe_allow_html=True)
         if st.session_state.autoplay:
             st.button("⏸ 자동 시연 멈추기", key="demo_stop", on_click=stop_demo, width="stretch")
         else:
             st.button("▶ 면접 자동 시연", key="demo_start", on_click=start_demo, width="stretch")
-        st.button("⚡ 시연 결과 바로 보기", key="demo_result", on_click=show_saved_demo, width="stretch")
+        st.button("📄 시연 결과본 보기", key="demo_result", on_click=show_saved_demo, width="stretch")
         if st.session_state.demo_msg:
             st.caption(st.session_state.demo_msg)
         saved = demo_store()["last"]
-        if saved:
+        if saved and is_presenter():  # 결과 데이터는 주소 끝에 ?demo=1 을 붙였을 때만 보여요 (개발용)
             with st.expander("결과 데이터 (JSON)"):
                 st.code(json.dumps(saved, ensure_ascii=False), language="json")
 
@@ -1546,6 +1712,10 @@ def draw_play(game):
 def draw_result(game):
     sid = game["stage_id"]
     idx = STAGE_ORDER.index(sid)
+    if game.get("sample"):
+        st.markdown('<div class="sample-banner">📄 <b>시연 결과본</b> · 실제 앱에서 인턴 면접을 끝까지 진행해 Gemini가 만든 결과예요.<br>'
+                    '위에서 <b>최종 결과와 분석 리포트</b>를, 아래 <b>💬 대화 다시 보기</b>에서 '
+                    '<b>내가 한 말 → 면접관 답변 → 턴별 점수</b>를 확인할 수 있어요.</div>', unsafe_allow_html=True)
     left, right = st.columns([1, 2.05], gap="medium")
     with left:
         st.markdown(result_left_html(game), unsafe_allow_html=True)
@@ -1571,7 +1741,7 @@ def draw_result(game):
             b2.button("다음 스테이지 →", key="next", on_click=go_stage, args=(nxt,), width="stretch")
         else:
             b2.button("🏠 처음으로", key="next", on_click=go_stage, args=(STAGE_ORDER[0],), width="stretch")
-        with st.expander("💬 대화 다시 보기"):
+        with st.expander("💬 대화 다시 보기", expanded=bool(game.get("sample"))):
             st.markdown(chat_html(game), unsafe_allow_html=True)
 
 
@@ -1587,8 +1757,7 @@ MODEL = MODELS[0]
 
 init_state()
 draw_sidebar()
-if is_presenter():
-    draw_presenter_panel()
+draw_presenter_panel()
 game = st.session_state.game
 draw_topbar(game)
 if game["done"]:
