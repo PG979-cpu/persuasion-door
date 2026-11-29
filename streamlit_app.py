@@ -341,7 +341,7 @@ def get_api_key():
     return keys[0] if keys else None
 
 
-REQUEST_TIMEOUT_MS = 40_000  # AI 요청 하나가 40초 넘게 멈춰 있으면 끊고 다른 모델로 넘어가요
+REQUEST_TIMEOUT_MS = 150_000  # AI 요청 하나가 150초 넘게 멈춰 있으면 끊어요 (혼잡할 땐 늦게라도 대답이 오니 넉넉하게)
 
 
 @st.cache_resource
@@ -1036,8 +1036,10 @@ header[data-testid="stHeader"] { background: transparent; }
 .sb-state { margin-left:auto; font-size:13px; font-weight:800; color:#24345c; white-space:nowrap; }
 .sb-progress { background:#e3e6ee; border-radius:6px; height:10px; overflow:hidden; margin:6px 0 4px; }
 .sb-progress > div { background:#f2b84b; height:100%; }
-.st-key-fillbtn button { width:28px !important; height:28px !important; min-height:28px !important; padding:0 !important;
+.st-key-fillbtn button, .st-key-samplebox button { width:28px !important; height:28px !important; min-height:28px !important; padding:0 !important;
                          border-radius:50% !important; border:1px solid #d9dde8 !important; background:#f5f6fa !important; }
+.st-key-samplebox button p { font-size:9px !important; color:#c5cad8 !important; line-height:1 !important; }
+.st-key-samplebox button svg, .st-key-samplebox button [data-testid="stIconMaterial"] { display:none !important; }  /* 세모만 보이게 화살표 숨김 */
 .st-key-fillbtn button p { font-size:14px !important; color:#c5cad8 !important; line-height:1 !important; }
 .sample-banner { margin:0 0 14px; padding:12px 16px; border-radius:14px; background:#fde7c2; color:#24345c; font-size:15px; line-height:1.6; }
 .sb-presenter { margin:18px 0 8px; padding:10px 12px; border-radius:12px; background:#fde7c2; color:#24345c; font-size:13px; line-height:1.5; }
@@ -1225,6 +1227,8 @@ def init_state():
     ss.setdefault("demo_used", [])     # 자동 시연에서 이미 보낸 답변 번호
     ss.setdefault("demo_msg", None)
     ss.setdefault("demo_fill_idx", None)  # 동그라미 버튼으로 입력칸에 채운 답변 번호
+    ss.setdefault("demo_sent_idx", None)  # 보냈지만 아직 면접관 대답을 기다리는 답변 번호
+    ss.setdefault("restore_text", None)   # 오류가 나면 입력칸에 되돌려 놓을 문장
     if "game" not in ss:
         ss.game = new_game(ss.current)
 
@@ -1244,6 +1248,8 @@ def go_stage(sid, started=False):
     st.session_state.autoplay = False
     st.session_state.demo_used = []
     st.session_state.demo_fill_idx = None
+    st.session_state.demo_sent_idx = None
+    st.session_state.restore_text = None
 
 
 def start_talk():
@@ -1482,6 +1488,9 @@ SAMPLE_DEMO = json.loads(r'''
 }
 ''')
 
+# 세모 버튼 안의 예시 결과지 3종. 보류·불합격도 실제 실행 결과를 넣어요. (없으면 None)
+SAMPLE_DEMOS = {"success": SAMPLE_DEMO, "partial": None, "fail": None}
+
 
 def is_presenter():
     try:
@@ -1493,7 +1502,7 @@ def is_presenter():
 @st.cache_resource
 def demo_store():
     """마지막 시연 결과를 서버 메모리에 보관해요. 새로고침하거나 다른 창에서 열어도 남아 있어요."""
-    return {"last": None}
+    return {"last": None, "success": None, "partial": None, "fail": None}
 
 
 def pick_demo_answer(question, used):
@@ -1548,16 +1557,36 @@ def fill_demo_answer():
     ss.msg_input = demo_answer_text(i)
 
 
+def mark_sent():
+    """보내기를 눌렀을 때: 채워 준 답변 번호를 '대답 기다리는 중'으로 옮겨 둬요."""
+    ss = st.session_state
+    ss.demo_sent_idx = ss.demo_fill_idx
+    ss.demo_fill_idx = None
+
+
+def after_turn(ok, text):
+    """대답이 오면 그 답변을 '쓴 답'으로 처리하고, 오류가 나면 보낸 문장을 입력칸에 되돌려 놓아요."""
+    ss = st.session_state
+    if ok:
+        if ss.demo_sent_idx is not None:
+            ss.demo_used.append(ss.demo_sent_idx)
+    else:
+        ss.restore_text = text
+        ss.demo_fill_idx = ss.demo_sent_idx
+    ss.demo_sent_idx = None
+
+
 def stop_demo():
     st.session_state.autoplay = False
 
 
-def show_saved_demo():
+def show_saved_demo(kind="success"):
+    """예시 결과지 보기. kind: success(합격) / partial(보류) / fail(불합격)"""
     ss = st.session_state
-    saved = SAMPLE_DEMO or demo_store()["last"]
+    saved = SAMPLE_DEMOS.get(kind) or demo_store().get(kind)
     ss.autoplay = False
     if not saved:
-        ss.demo_msg = "아직 저장된 시연 결과가 없어요. 먼저 '면접 자동 시연'을 한 번 끝까지 진행해 주세요."
+        ss.demo_msg = "아직 이 결과의 예시가 없어요. 면접을 끝까지 진행해 이 결과가 나오면 자동으로 저장돼요."
         return
     ss.current = DEMO_STAGE
     ss.game = copy.deepcopy(saved)
@@ -1570,6 +1599,7 @@ def show_saved_demo():
 def save_demo_result(game):
     if game["stage_id"] == DEMO_STAGE and game["done"] and not (game.get("report") or {}).get("failed"):
         demo_store()["last"] = copy.deepcopy(game)
+        demo_store()[game["result"]] = copy.deepcopy(game)  # 합격·보류·불합격별로도 보관해요
 
 
 def draw_presenter_panel():
@@ -1676,6 +1706,9 @@ def show_brief_dialog(stage_id):
 
 def draw_play(game):
     stage = STAGES[game["stage_id"]]
+    if st.session_state.restore_text:  # 오류로 못 보낸 문장을 입력칸에 되돌려 놓아요
+        st.session_state.msg_input = st.session_state.restore_text
+        st.session_state.restore_text = None
     left, right = st.columns([1, 2.05], gap="medium")
     with left:
         st.markdown(character_card_html(game), unsafe_allow_html=True)
@@ -1692,17 +1725,22 @@ def draw_play(game):
                                     disabled=bool(pending), key="msg_input")
                 sent = c2.form_submit_button("⏳ 대기 중" if pending else "➤ 보내기", width="stretch",
                                              disabled=bool(pending))
-            dc, _, rc = st.columns([0.35, 3.65, 1.1], vertical_alignment="center")
+            dc, tc, _, rc = st.columns([0.35, 0.35, 3.3, 1.1], vertical_alignment="center")
             if game["stage_id"] == DEMO_STAGE and not pending:
-                dc.button("•", key="fillbtn", on_click=fill_demo_answer)  # 시연용: 누르면 답변이 입력칸에 채워져요
+                dc.button("•", key="fillbtn", on_click=fill_demo_answer)      # 시연용: 누르면 답변이 입력칸에 채워져요
+                with tc.container(key="samplebox"):  # 시연용: 세모를 누르면 예시 결과지 버튼 3개가 나와요
+                    with st.popover("▲"):
+                        st.caption("예시 결과지")
+                        for kind, label in (("success", "🟢 합격"), ("partial", "🟡 보류"), ("fail", "🔴 불합격")):
+                            ready = bool(SAMPLE_DEMOS.get(kind) or demo_store().get(kind))
+                            st.button(label if ready else f"{label} (준비 중)", key=f"sample_{kind}", on_click=show_saved_demo,
+                                      args=(kind,), disabled=not ready, width="stretch")
             if rc.button("📋 상황 다시 보기", key="recall", width="stretch"):
                 show_brief_dialog(game["stage_id"])
 
     # ① 보내기를 누르면: 내 말풍선과 '생각하는 중…'을 먼저 화면에 띄우고
     if sent and msg and msg.strip() and not pending:
-        if st.session_state.demo_fill_idx is not None:  # 채워 준 답변을 보냈으면 다음에는 다른 답변을 골라요
-            st.session_state.demo_used.append(st.session_state.demo_fill_idx)
-            st.session_state.demo_fill_idx = None
+        mark_sent()
         st.session_state.pending = msg.strip()
         st.session_state.error = None
         st.rerun()
@@ -1712,12 +1750,14 @@ def draw_play(game):
         try:
             st.session_state.game = play_turn(game, pending)
             st.session_state.error = None
+            after_turn(True, pending)
             if st.session_state.game["done"]:
                 record_best(st.session_state.game)
                 save_demo_result(st.session_state.game)
                 st.session_state.autoplay = False
         except Exception as e:
             st.session_state.error = friendly_error(e)
+            after_turn(False, pending)
         st.session_state.pending = None
         st.rerun()
 
@@ -1739,7 +1779,7 @@ def draw_result(game):
     sid = game["stage_id"]
     idx = STAGE_ORDER.index(sid)
     if game.get("sample"):
-        st.markdown('<div class="sample-banner">📄 <b>시연 결과본</b> · 실제 앱에서 인턴 면접을 끝까지 진행해 Gemini가 만든 결과예요.<br>'
+        st.markdown('<div class="sample-banner">📄 <b>예시 결과지</b> · 실제 앱에서 인턴 면접을 끝까지 진행해 Gemini가 만든 결과예요.<br>'
                     '위에서 <b>최종 결과와 분석 리포트</b>를, 아래 <b>💬 대화 다시 보기</b>에서 '
                     '<b>내가 한 말 → 면접관 답변 → 턴별 점수</b>를 확인할 수 있어요.</div>', unsafe_allow_html=True)
     left, right = st.columns([1, 2.05], gap="medium")
