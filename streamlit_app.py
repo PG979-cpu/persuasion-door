@@ -42,7 +42,8 @@ BEIGE = "#fde7c2"
 # ═════════════════════════════════════════════
 # 2. 스테이지 설정 (인턴에 도전하는 한 학기)
 # ═════════════════════════════════════════════
-STAGE_ORDER = ["stage1", "stage2", "stage3", "stage4"]
+# 진행 순서: 인턴 면접 → 공모전 팀 갈등 → 실수 보고 → 추천서 부탁
+STAGE_ORDER = ["stage4", "stage2", "stage3", "stage1"]
 
 STAGES = {
     "stage1": {
@@ -280,7 +281,7 @@ BRIEFS = {
         "tip": "사과만으로는 부족해요. 선배가 이 소식을 듣고 가장 걱정할 게 무엇일지 생각해 보세요.",
     },
     "stage4": {
-        "headline": "드디어 최종 면접이에요",
+        "headline": "인턴 최종 면접에 들어왔어요",
         "situation": [
             "대학생용 일정·모임 관리 앱 <b>'모아(MOA)'</b>를 운영하는 IT 스타트업이에요.",
             "지원 직무: <b>서비스 기획 인턴</b> (6주)",
@@ -1202,12 +1203,12 @@ def brief_html(stage_id):
 def init_state():
     ss = st.session_state
     ss.setdefault("best", {})          # 스테이지별 최고 결과
-    ss.setdefault("current", "stage1")
+    ss.setdefault("current", STAGE_ORDER[0])
     ss.setdefault("demo", False)
     ss.setdefault("error", None)
-    ss.setdefault("pending", None)
+    ss.setdefault("pending", None)     # 보냈지만 아직 AI 대답을 기다리는 메시지
     ss.setdefault("log", [])           # 끝낸 판들의 기록 (스테이지를 옮겨도 남아요)
-    ss.setdefault("best_score", {})    # 스테이지별 최고 점수     # 보냈지만 아직 AI 대답을 기다리는 메시지
+    ss.setdefault("best_score", {})    # 스테이지별 최고 점수
     if "game" not in ss:
         ss.game = new_game(ss.current)
 
@@ -1415,7 +1416,7 @@ def draw_result(game):
         if nxt and is_unlocked(nxt):
             b2.button("다음 스테이지 →", key="next", on_click=go_stage, args=(nxt,), width="stretch")
         else:
-            b2.button("🏠 처음으로", key="next", on_click=go_stage, args=("stage1",), width="stretch")
+            b2.button("🏠 처음으로", key="next", on_click=go_stage, args=(STAGE_ORDER[0],), width="stretch")
         with st.expander("💬 대화 다시 보기"):
             st.markdown(chat_html(game), unsafe_allow_html=True)
 
