@@ -293,7 +293,7 @@ BRIEFS = {
             "동아리 행사 장소 예약 실수 → 바로 보고하고 대안 장소로 수습",
         ],
         "opponent": "차분하지만 날카로운 기획팀 팀장. 압박 질문을 섞어요.",
-        "tip": "앞 스테이지에서 겪은 일들이 모두 면접 소재예요. 외운 답보다 경험을 이야기하세요.",
+        "tip": "수업 프로젝트, 공모전, 동아리 활동에서 겪은 일들이 모두 면접 소재예요. 외운 답보다 경험을 이야기하세요.",
     },
 }
 
@@ -1029,6 +1029,7 @@ header[data-testid="stHeader"] { background: transparent; }
 .sb-state { margin-left:auto; font-size:13px; font-weight:800; color:#24345c; white-space:nowrap; }
 .sb-progress { background:#e3e6ee; border-radius:6px; height:10px; overflow:hidden; margin:6px 0 4px; }
 .sb-progress > div { background:#f2b84b; height:100%; }
+.sb-presenter { margin:18px 0 8px; padding:10px 12px; border-radius:12px; background:#fde7c2; color:#24345c; font-size:13px; line-height:1.5; }
 .sb-log-title { font-weight:800; color:#24345c; margin:16px 0 6px; display:flex; justify-content:space-between; }
 .sb-log-title span { font-size:13px; color:#7a8199; font-weight:700; }
 .sb-log-empty { font-size:13px; color:#7a8199; background:#f5f6fa; border-radius:12px; padding:10px 12px; }
@@ -1209,6 +1210,9 @@ def init_state():
     ss.setdefault("pending", None)     # 보냈지만 아직 AI 대답을 기다리는 메시지
     ss.setdefault("log", [])           # 끝낸 판들의 기록 (스테이지를 옮겨도 남아요)
     ss.setdefault("best_score", {})    # 스테이지별 최고 점수
+    ss.setdefault("autoplay", False)   # 발표자 자동 시연 중인지
+    ss.setdefault("demo_used", [])     # 자동 시연에서 이미 보낸 답변 번호
+    ss.setdefault("demo_msg", None)
     if "game" not in ss:
         ss.game = new_game(ss.current)
 
@@ -1225,6 +1229,7 @@ def go_stage(sid, started=False):
     st.session_state.game = new_game(sid, started)
     st.session_state.error = None
     st.session_state.pending = None
+    st.session_state.autoplay = False
 
 
 def start_talk():
@@ -1260,6 +1265,140 @@ def show_record_dialog(index):
     right.markdown(result_right_html(g), unsafe_allow_html=True)
     with st.expander("💬 대화 다시 보기"):
         st.markdown(chat_html(g), unsafe_allow_html=True)
+
+
+# ═════════════════════════════════════════════
+# 9-1. 발표자 전용 시연 — 주소 끝에 ?demo=1 을 붙여 접속해야 버튼이 보여요
+#      면접 스테이지를 실제 AI로 자동 진행하고, 끝난 결과는 저장해 두었다가 바로 다시 보여줘요.
+# ═════════════════════════════════════════════
+DEMO_STAGE = "stage4"
+DEMO_PAUSE = 3  # 한 턴이 끝나고 다음 답변을 보내기 전에 기다리는 시간(초). 관객이 읽을 시간이에요.
+
+# 면접관 질문에 들어 있는 단어를 보고 알맞은 답변을 골라요. (앞에 있는 것부터 확인)
+DEMO_ANSWERS = [
+    (("지원했", "지원 동기", "지원한 이유", "왜 우리", "관심을 가진"),
+     "모아는 대학생이 일정을 맞추고 모임을 잡는 문제를 다루는데, 저도 팀 프로젝트 회의 시간을 정하느라 단톡방에서 며칠씩 "
+     "투표를 했던 경험이 있어서 그 불편이 크게 와닿았습니다. 따릉이 데이터를 분석해 대여소 재배치를 제안했던 것처럼, "
+     "사용자 데이터를 보고 문제를 찾아 개선안을 기획하는 일을 이 서비스에서 해 보고 싶어 지원했습니다."),
+    (("단점", "약점", "부족한", "보완"),
+     "혼자 해결하려다 공유가 늦어지는 편이었습니다. 동아리 행사 장소 예약을 놓쳤을 때 그 단점이 크게 드러났고, 그 뒤로는 "
+     "문제를 알게 되면 대안과 함께 바로 보고하는 걸 원칙으로 삼고 있습니다. 지금은 일마다 중간 점검 날짜를 정해 두고 먼저 공유하려고 노력합니다."),
+    (("실수", "실패", "어려웠", "위기", "곤란"),
+     "동아리 해커톤 행사 담당이었는데 장소 예약을 깜빡해서 행사 1주일 전에야 알았습니다. 그날 바로 대안 장소 두 곳의 수용 인원과 "
+     "이용 시간을 비교해 회장 선배에게 보고했고, 일정을 조정해 예정대로 행사를 치렀습니다. 그 뒤로는 예약하면 확인 문자까지 받아 두는 체크리스트를 만들었습니다."),
+    (("갈등", "충돌", "부딪", "의견이", "의견 차이", "협업"),
+     "교내 공모전에서 팀원이 AR 캠퍼스 투어를 고집해 의견이 부딪혔습니다. 먼저 회의 때 의견을 충분히 듣지 못한 걸 사과하고, "
+     "설문에서 72%가 빈 강의실 찾기를 어려워했다는 데이터를 같이 봤습니다. 그래서 빈 강의실 찾기를 메인으로 하고 팀원의 "
+     "AR 길안내를 차별점으로 넣는 절충안을 냈고, 마감 안에 완성했습니다."),
+    (("다른 지원자", "다른 점", "차별", "강점", "뽑아야", "장점"),
+     "데이터로 문제를 확인하고 기획하는 습관입니다. 따릉이 프로젝트에서 출퇴근 시간대 대여소별 이용 패턴을 분석해 재배치 방안을 "
+     "제안했고, 팀장으로 발표 1위를 했습니다. 모아에서도 감으로 기능을 늘리기보다, 사용자가 어디서 불편해하는지 먼저 확인하는 기획을 하고 싶습니다."),
+    (("입사", "하고 싶은", "목표", "기여", "계획", "6주"),
+     "6주 동안 모임 일정 투표에서 사용자가 어느 단계에서 이탈하는지 먼저 살펴보고 싶습니다. 대학생 사용자 몇 명과 직접 이야기해 보고, "
+     "투표를 만드는 과정을 한 단계 줄이는 개선안을 기획해 팀에 제안하는 것이 목표입니다."),
+]
+
+# 위 주제에 맞지 않는 질문(압박 질문, 꼬리 질문)에는 이 답변을 차례로 써요.
+DEMO_FOLLOWUPS = [
+    "맞는 지적이라고 생각합니다. 그래서 말보다 근거로 보여드리려고 합니다. 따릉이 프로젝트에서도 제 의견을 주장하기 전에 "
+    "출퇴근 시간대 이용 데이터를 먼저 정리해서 팀을 설득했고, 그 결과 발표 1위를 했습니다. 입사하면 제안할 때마다 근거 데이터를 함께 가져오겠습니다.",
+    "솔직히 아직 실무 경험은 부족합니다. 다만 공모전과 동아리 활동에서 문제가 생기면 숨기지 않고 바로 공유하고, "
+    "대안을 찾아 끝까지 마무리한 경험이 있습니다. 모르는 부분은 빠르게 묻고 배우면서 6주 안에 제 몫을 해내겠습니다.",
+]
+
+# 서버를 다시 켜도 바로 보여줄 수 있게, 실제로 진행한 시연 결과를 여기에 넣어 둬요. (비어 있으면 None)
+SAMPLE_DEMO = None
+
+
+def is_presenter():
+    try:
+        return st.query_params.get("demo") == "1"
+    except Exception:
+        return False
+
+
+@st.cache_resource
+def demo_store():
+    """마지막 시연 결과를 서버 메모리에 보관해요. 새로고침하거나 다른 창에서 열어도 남아 있어요."""
+    return {"last": None}
+
+
+def pick_demo_answer(question, used):
+    """면접관 질문에 맞는 답변 번호를 골라요. 주제 답변은 0~, 압박·꼬리 질문용 답변은 100~ 번호를 써요."""
+    for i, (keys, _) in enumerate(DEMO_ANSWERS):
+        if i not in used and any(k in question for k in keys):
+            return i
+    for j in range(len(DEMO_FOLLOWUPS)):  # 맞는 주제가 없으면 압박·꼬리 질문용 답변
+        if 100 + j not in used:
+            return 100 + j
+    for i in range(len(DEMO_ANSWERS)):  # 그것도 다 썼으면 아직 안 쓴 주제 답변
+        if i not in used:
+            return i
+    return None
+
+
+def demo_answer_text(i):
+    return DEMO_FOLLOWUPS[i - 100] if i >= 100 else DEMO_ANSWERS[i][1]
+
+
+def next_demo_message(game):
+    used = st.session_state.demo_used
+    i = pick_demo_answer(game["history"][-1]["text"], used)
+    if i is None:
+        return None
+    used.append(i)
+    return demo_answer_text(i)
+
+
+def start_demo():
+    ss = st.session_state
+    g = ss.game
+    resume = g["stage_id"] == DEMO_STAGE and g.get("started") and not g["done"] and g["turn"] > 0
+    if not resume:  # 진행 중인 면접이 있으면 이어서, 없으면 새로 시작
+        go_stage(DEMO_STAGE, started=True)
+        ss.demo_used = []
+    ss.autoplay = True
+    ss.error = None
+    ss.demo_msg = None
+
+
+def stop_demo():
+    st.session_state.autoplay = False
+
+
+def show_saved_demo():
+    ss = st.session_state
+    saved = demo_store()["last"] or SAMPLE_DEMO
+    ss.autoplay = False
+    if not saved:
+        ss.demo_msg = "아직 저장된 시연 결과가 없어요. 먼저 '면접 자동 시연'을 한 번 끝까지 진행해 주세요."
+        return
+    ss.current = DEMO_STAGE
+    ss.game = copy.deepcopy(saved)
+    ss.pending = None
+    ss.error = None
+    ss.demo_msg = None
+
+
+def save_demo_result(game):
+    if game["stage_id"] == DEMO_STAGE and game["done"] and not (game.get("report") or {}).get("failed"):
+        demo_store()["last"] = copy.deepcopy(game)
+
+
+def draw_presenter_panel():
+    with st.sidebar:
+        st.markdown('<div class="sb-presenter">🎬 <b>발표자 전용</b><br>면접 스테이지로 시연해요.</div>', unsafe_allow_html=True)
+        if st.session_state.autoplay:
+            st.button("⏸ 자동 시연 멈추기", key="demo_stop", on_click=stop_demo, width="stretch")
+        else:
+            st.button("▶ 면접 자동 시연", key="demo_start", on_click=start_demo, width="stretch")
+        st.button("⚡ 시연 결과 바로 보기", key="demo_result", on_click=show_saved_demo, width="stretch")
+        if st.session_state.demo_msg:
+            st.caption(st.session_state.demo_msg)
+        saved = demo_store()["last"]
+        if saved:
+            with st.expander("결과 데이터 (JSON)"):
+                st.code(json.dumps(saved, ensure_ascii=False), language="json")
 
 
 # ═════════════════════════════════════════════
@@ -1383,9 +1522,24 @@ def draw_play(game):
             st.session_state.error = None
             if st.session_state.game["done"]:
                 record_best(st.session_state.game)
+                save_demo_result(st.session_state.game)
+                st.session_state.autoplay = False
         except Exception as e:
             st.session_state.error = friendly_error(e)
         st.session_state.pending = None
+        st.rerun()
+
+    # ③ 발표자 자동 시연: 잠깐 기다렸다가 면접관 질문에 맞는 답변을 자동으로 보내요
+    if st.session_state.autoplay and game["stage_id"] == DEMO_STAGE:
+        if st.session_state.error:
+            st.session_state.autoplay = False  # 오류가 나면 멈춰요. 다시 누르면 이어서 진행해요.
+            st.rerun()
+        time.sleep(DEMO_PAUSE)
+        nxt_msg = next_demo_message(game)
+        if nxt_msg is None:
+            st.session_state.autoplay = False
+        else:
+            st.session_state.pending = nxt_msg
         st.rerun()
 
 
@@ -1433,6 +1587,8 @@ MODEL = MODELS[0]
 
 init_state()
 draw_sidebar()
+if is_presenter():
+    draw_presenter_panel()
 game = st.session_state.game
 draw_topbar(game)
 if game["done"]:
